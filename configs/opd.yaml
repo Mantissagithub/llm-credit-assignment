@@ -1,0 +1,13 @@
+extends: base.yaml
+
+credit:
+  arm: opd
+  group_size: 1
+  gamma: 1.0
+  normalize_advantages: false
+  clip_eps: 0.2
+  kl_beta: 0.0
+  distill_clip: 10.0
+
+train:
+  run_name: opd_qwen3_4b_from_14b

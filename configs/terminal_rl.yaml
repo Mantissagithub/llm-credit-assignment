@@ -1,0 +1,14 @@
+extends: base.yaml
+
+credit:
+  arm: terminal_rl
+  group_size: 8
+  gamma: 1.0
+  normalize_advantages: true
+  norm_scope: batch
+  clip_eps: 0.2
+  kl_beta: 0.01
+  use_rloo: false
+
+train:
+  run_name: terminal_rl_qwen3_4b

@@ -1,0 +1,42 @@
+env:
+  train_num_operands: [4, 5]
+  ood_num_operands: [6]
+  min_target: 10
+  max_target: 100
+  min_solution_depth: 2
+  max_turns_margin: 1
+  allow_negative: false
+  allow_think: true
+  invalid_move_penalty: -0.25
+  terminate_on_invalid: false
+  shaping_coef: 0.25
+
+model:
+  student_model: Qwen/Qwen3-4B
+  teacher_model: Qwen/Qwen3-14B
+  dtype: bfloat16
+  enable_thinking: false
+  use_lora: true
+  lora_r: 32
+  lora_alpha: 64
+  lora_dropout: 0.0
+  use_liger: true
+  gradient_checkpointing: true
+
+train:
+  seed: 42
+  total_steps: 300
+  rollouts_per_step: 64
+  micro_batch_size: 4
+  lr: 1.0e-4
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  max_new_tokens_per_turn: 256
+  temperature: 0.8
+  top_p: 0.95
+  eval_every: 25
+  grad_probe_every: 50
+  eval_num_prompts: 256
+  eval_k: 8
+  output_dir: outputs
+  wandb_project: llm-credit-assignment

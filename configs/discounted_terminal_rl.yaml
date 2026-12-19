@@ -1,0 +1,14 @@
+extends: base.yaml
+
+credit:
+  arm: discounted_terminal_rl
+  group_size: 8
+  gamma: 0.90
+  normalize_advantages: true
+  norm_scope: batch
+  clip_eps: 0.2
+  kl_beta: 0.01
+  use_rloo: false
+
+train:
+  run_name: discounted_terminal_rl_qwen3_4b
