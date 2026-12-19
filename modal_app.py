@@ -45,7 +45,7 @@ image = (
 )
 
 
-def _wait_for_vllm(url: str, timeout_s: int = 360) -> None:
+def _wait_for_vllm(url: str, timeout_s: int = 600) -> None:
     import httpx
 
     deadline = time.time() + timeout_s
@@ -70,6 +70,7 @@ def _launch_vllm(
     env = os.environ.copy()
     env["CUDA_VISIBLE_DEVICES"] = gpu_ids
     env["HF_HOME"] = "/hf_cache"
+    env["VLLM_CACHE_ROOT"] = "/hf_cache/vllm_cache"
     if enable_lora:
         env["VLLM_ALLOW_RUNTIME_LORA_UPDATING"] = "1"
     cmd = [
@@ -82,7 +83,10 @@ def _launch_vllm(
         str(port),
         "--dtype",
         "bfloat16",
+        "--max-model-len",
+        "4096",
         "--enable-prefix-caching",
+        "--return-tokens-as-token-ids",
         "--gpu-memory-utilization",
         str(gpu_memory_utilization),
         "--max-num-seqs",
@@ -131,6 +135,7 @@ def run_gate_with_teacher(
     try:
         _wait_for_vllm("http://127.0.0.1:8000")
         _wait_for_vllm("http://127.0.0.1:8001")
+        hf_cache_vol.commit()
         return run_baseline_gate(
             cfg=cfg,
             student_url="http://127.0.0.1:8000",
@@ -152,6 +157,8 @@ def run_gate_with_teacher(
 def run_single_gpu(
     config_rel_path: str = "configs/terminal_rl.yaml",
     steps_override: int | None = None,
+    eval_every_override: int | None = None,
+    eval_prompts_override: int | None = None,
     resume_from: str | None = None,
 ) -> dict:
     """Run Terminal RL, Discounted RL, Oracle RL, or OPSD on 1x H100 (80GB)."""
@@ -166,6 +173,10 @@ def run_single_gpu(
     cfg.train.output_dir = "/outputs"
     if steps_override is not None:
         cfg.train.total_steps = steps_override
+    if eval_every_override is not None:
+        cfg.train.eval_every = eval_every_override
+    if eval_prompts_override is not None:
+        cfg.train.eval_num_prompts = eval_prompts_override
 
     vllm_proc = _launch_vllm(
         model=cfg.model.student_model,
@@ -196,6 +207,8 @@ def run_single_gpu(
 def run_opd(
     config_rel_path: str = "configs/opd.yaml",
     steps_override: int | None = None,
+    eval_every_override: int | None = None,
+    eval_prompts_override: int | None = None,
     resume_from: str | None = None,
 ) -> dict:
     """Run OPD on 2x H100 (GPU 0: 4B student + vLLM, GPU 1: 14B teacher vLLM)."""
@@ -210,6 +223,10 @@ def run_opd(
     cfg.train.output_dir = "/outputs"
     if steps_override is not None:
         cfg.train.total_steps = steps_override
+    if eval_every_override is not None:
+        cfg.train.eval_every = eval_every_override
+    if eval_prompts_override is not None:
+        cfg.train.eval_num_prompts = eval_prompts_override
 
     student_proc = _launch_vllm(
         model=cfg.model.student_model,
@@ -245,20 +262,34 @@ def main(
     mode: str = "gate",
     config: str = "configs/opd.yaml",
     steps: int = 0,
+    eval_every: int = 0,
+    eval_prompts: int = 0,
     num_prompts: int = 32,
     resume_from: str = "",
 ) -> None:
     steps_override = steps if steps > 0 else None
+    eval_every_override = eval_every if eval_every > 0 else None
+    eval_prompts_override = eval_prompts if eval_prompts > 0 else None
     resume_arg = resume_from or None
 
     if mode == "gate":
         result = run_gate_with_teacher.remote(config, num_prompts=num_prompts)
     elif mode == "train":
         if "opd.yaml" in config:
-            result = run_opd.remote(config, steps_override=steps_override, resume_from=resume_arg)
+            result = run_opd.remote(
+                config,
+                steps_override=steps_override,
+                eval_every_override=eval_every_override,
+                eval_prompts_override=eval_prompts_override,
+                resume_from=resume_arg,
+            )
         else:
             result = run_single_gpu.remote(
-                config, steps_override=steps_override, resume_from=resume_arg
+                config,
+                steps_override=steps_override,
+                eval_every_override=eval_every_override,
+                eval_prompts_override=eval_prompts_override,
+                resume_from=resume_arg,
             )
     else:
         raise ValueError(f"Unknown mode '{mode}'. Use 'gate' or 'train'.")

@@ -198,16 +198,23 @@ class VLLMOpenAIBackend:
     ) -> TurnGeneration:
         text = choice["text"]
         lp_info = choice["logprobs"]
-        token_strings = lp_info["tokens"]
+        raw_tokens = lp_info["tokens"]
         raw_lps = lp_info["token_logprobs"]
         if any(x is None for x in raw_lps):
             raise ValueError("vLLM returned None in student token_logprobs.")
         logprobs = [float(x) for x in raw_lps]
         token_ids = choice.get("token_ids")
-        if token_ids is None:
+        if token_ids is None and raw_tokens and all(
+            isinstance(t, str) and t.startswith("token_id:") for t in raw_tokens
+        ):
+            token_ids = [int(t.split("token_id:", 1)[1]) for t in raw_tokens]
+            token_strings = [self.tokenizer.decode([tid]) for tid in token_ids]
+        elif token_ids is not None:
+            token_strings = list(raw_tokens)
+        else:
             raise ValueError(
-                "vLLM did not return `token_ids`; refusing fallback retokenization to prevent "
-                "ID/logprob misalignment."
+                "vLLM did not return `token_ids` or `token_id:<int>` tokens; launch vLLM with "
+                "`--return-tokens-as-token-ids` to prevent ID/logprob misalignment."
             )
         if not (len(token_ids) == len(logprobs) == len(token_strings)):
             raise ValueError(
