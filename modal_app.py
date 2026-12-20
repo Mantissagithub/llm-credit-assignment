@@ -160,6 +160,8 @@ def run_single_gpu(
     steps_override: int | None = None,
     eval_every_override: int | None = None,
     eval_prompts_override: int | None = None,
+    seed_override: int | None = None,
+    run_suffix: str | None = None,
     resume_from: str | None = None,
 ) -> dict:
     """Run Terminal RL, Discounted RL, Oracle RL, or OPSD on 1x H100 (80GB)."""
@@ -178,6 +180,10 @@ def run_single_gpu(
         cfg.train.eval_every = eval_every_override
     if eval_prompts_override is not None:
         cfg.train.eval_num_prompts = eval_prompts_override
+    if seed_override is not None:
+        cfg.train.seed = seed_override
+    if run_suffix:
+        cfg.train.run_name = f"{cfg.train.run_name}_{run_suffix}"
 
     vllm_proc = _launch_vllm(
         model=cfg.model.student_model,
@@ -210,6 +216,8 @@ def run_opd(
     steps_override: int | None = None,
     eval_every_override: int | None = None,
     eval_prompts_override: int | None = None,
+    seed_override: int | None = None,
+    run_suffix: str | None = None,
     resume_from: str | None = None,
 ) -> dict:
     """Run OPD on 2x H100 (GPU 0: 4B student + vLLM, GPU 1: 14B teacher vLLM)."""
@@ -228,6 +236,10 @@ def run_opd(
         cfg.train.eval_every = eval_every_override
     if eval_prompts_override is not None:
         cfg.train.eval_num_prompts = eval_prompts_override
+    if seed_override is not None:
+        cfg.train.seed = seed_override
+    if run_suffix:
+        cfg.train.run_name = f"{cfg.train.run_name}_{run_suffix}"
 
     student_proc = _launch_vllm(
         model=cfg.model.student_model,
@@ -265,12 +277,16 @@ def main(
     steps: int = 0,
     eval_every: int = 0,
     eval_prompts: int = 0,
+    seed: int = 0,
+    run_suffix: str = "",
     num_prompts: int = 32,
     resume_from: str = "",
 ) -> None:
     steps_override = steps if steps > 0 else None
     eval_every_override = eval_every if eval_every > 0 else None
     eval_prompts_override = eval_prompts if eval_prompts > 0 else None
+    seed_override = seed if seed > 0 else None
+    suffix_arg = run_suffix or None
     resume_arg = resume_from or None
 
     if mode == "gate":
@@ -282,6 +298,8 @@ def main(
                 steps_override=steps_override,
                 eval_every_override=eval_every_override,
                 eval_prompts_override=eval_prompts_override,
+                seed_override=seed_override,
+                run_suffix=suffix_arg,
                 resume_from=resume_arg,
             )
         else:
@@ -290,6 +308,8 @@ def main(
                 steps_override=steps_override,
                 eval_every_override=eval_every_override,
                 eval_prompts_override=eval_prompts_override,
+                seed_override=seed_override,
+                run_suffix=suffix_arg,
                 resume_from=resume_arg,
             )
     else:
