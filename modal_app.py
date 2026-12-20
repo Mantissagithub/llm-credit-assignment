@@ -270,6 +270,179 @@ def run_opd(
         outputs_vol.commit()
 
 
+@app.function(
+    image=image,
+    gpu="H100:2",
+    timeout=60 * 30,
+    volumes={"/hf_cache": hf_cache_vol, "/outputs": outputs_vol},
+)
+def run_token_dump(
+    config_rel_path: str = "configs/opd.yaml",
+    num_prompts: int = 32,
+    k_student: int = 4,
+) -> dict:
+    """Inference-only token-space credit dump (~3 min) scoring all 6 methods on identical rollouts."""
+    import asyncio
+    import copy
+    import sys
+
+    os.environ["HF_HOME"] = "/hf_cache"
+    sys.path.insert(0, "/root/project/src")
+    from transformers import AutoTokenizer
+
+    from llm_credit.config import CreditConfig, ExperimentConfig
+    from llm_credit.credit.weights import assign_credit_weights
+    from llm_credit.env.dataset import generate_dataset
+    from llm_credit.metrics.credit_metrics import _find_first_fatal_turn
+    from llm_credit.train.rollout import VLLMOpenAIBackend, collect_rollouts_async
+    from llm_credit.train.runner import _score_frozen_rollouts_with_teacher
+
+    cfg = ExperimentConfig.from_yaml(Path("/root/project") / config_rel_path)
+
+    student_proc = _launch_vllm(
+        model=cfg.model.student_model,
+        port=8000,
+        gpu_ids="0",
+        gpu_memory_utilization=0.35,
+        enable_lora=False,
+    )
+    teacher_proc = _launch_vllm(
+        model=cfg.model.teacher_model,
+        port=8001,
+        gpu_ids="1",
+        gpu_memory_utilization=0.85,
+        enable_lora=False,
+    )
+    try:
+        _wait_for_vllm("http://127.0.0.1:8000")
+        _wait_for_vllm("http://127.0.0.1:8001")
+
+        tokenizer = AutoTokenizer.from_pretrained(cfg.model.student_model)
+        backend = VLLMOpenAIBackend(
+            student_base_url="http://127.0.0.1:8000",
+            student_model=cfg.model.student_model,
+            tokenizer=tokenizer,
+            teacher_base_url="http://127.0.0.1:8001",
+            teacher_model=cfg.model.teacher_model,
+            enable_thinking=cfg.model.enable_thinking,
+            freeze_teacher=True,
+        )
+
+        probs = generate_dataset(
+            num_problems=num_prompts,
+            num_operands_choices=cfg.env.train_num_operands,
+            min_target=cfg.env.min_target,
+            max_target=cfg.env.max_target,
+            min_solution_depth=cfg.env.min_solution_depth,
+            seed=cfg.train.seed + 77_777,
+            split="token_dump",
+            allow_negative=cfg.env.allow_negative,
+        )
+
+        frozen = asyncio.run(
+            collect_rollouts_async(
+                problems=probs,
+                backend=backend,
+                env_cfg=cfg.env,
+                credit_cfg=cfg.credit,
+                train_cfg=cfg.train,
+                group_size_override=k_student,
+                score_teacher_override=False,
+            )
+        )
+
+        opsd_scored = asyncio.run(
+            _score_frozen_rollouts_with_teacher(
+                frozen,
+                backend,
+                cfg.env,
+                arm="opsd",
+                teacher_url="http://127.0.0.1:8000",
+                teacher_model=cfg.model.student_model,
+            )
+        )
+        opd_scored = asyncio.run(
+            _score_frozen_rollouts_with_teacher(
+                frozen,
+                backend,
+                cfg.env,
+                arm="opd",
+                teacher_url="http://127.0.0.1:8001",
+                teacher_model=cfg.model.teacher_model,
+            )
+        )
+
+        arm_rollouts = {}
+        for name, arm_cfg, base_r in [
+            ("terminal_rl", CreditConfig(arm="terminal_rl", group_size=k_student), frozen),
+            (
+                "discounted_terminal_rl",
+                CreditConfig(arm="discounted_terminal_rl", group_size=k_student, gamma=0.90),
+                frozen,
+            ),
+            (
+                "discounted_dense_rl",
+                CreditConfig(arm="discounted_dense_rl", group_size=k_student, gamma=0.90),
+                frozen,
+            ),
+            (
+                "oracle_rl_centered",
+                CreditConfig(
+                    arm="oracle_rl", group_size=k_student, center_oracle_advantages=True
+                ),
+                frozen,
+            ),
+            ("opsd_frozen", CreditConfig(arm="opsd", group_size=k_student), opsd_scored),
+            ("opd", CreditConfig(arm="opd", group_size=k_student), opd_scored),
+        ]:
+            cloned = copy.deepcopy(base_r)
+            assign_credit_weights(cloned, arm_cfg)
+            arm_rollouts[name] = cloned
+
+        records = []
+        for r_idx, r in enumerate(frozen):
+            fatal_k = _find_first_fatal_turn(r)
+            total_toks = max(r.total_generated_tokens, 1)
+            global_t = 0
+            for t_idx, turn in enumerate(r.turns):
+                sr = turn.step_result
+                tok_strs = [tokenizer.decode([tid]) for tid in turn.token_ids]
+                for j, (tok_s, role) in enumerate(zip(tok_strs, turn.token_roles)):
+                    w_map = {
+                        name: float(arm_rollouts[name][r_idx].turns[t_idx].token_credits[j])
+                        for name in arm_rollouts
+                    }
+                    records.append(
+                        {
+                            "rollout_id": r.rollout_id,
+                            "won": bool(r.won),
+                            "fatal_turn": fatal_k,
+                            "turn_idx": t_idx,
+                            "num_turns": len(r.turns),
+                            "is_fatal_turn": bool(fatal_k is not None and t_idx == fatal_k),
+                            "tok_in_turn": j,
+                            "turn_len": turn.num_tokens,
+                            "norm_turn_pos": j / max(turn.num_tokens - 1, 1),
+                            "norm_ep_pos": global_t / max(total_toks - 1, 1),
+                            "token": tok_s,
+                            "role": role,
+                            "valid": bool(sr.valid),
+                            "v_before": float(sr.oracle_v_before),
+                            "v_after": float(sr.oracle_v_after),
+                            "w": w_map,
+                        }
+                    )
+                    global_t += 1
+
+        out_path = Path("/outputs/token_space_dump.json")
+        out_path.write_text(json.dumps({"num_rollouts": len(frozen), "tokens": records}))
+        return {"num_rollouts": len(frozen), "num_tokens": len(records), "path": str(out_path)}
+    finally:
+        student_proc.terminate()
+        teacher_proc.terminate()
+        outputs_vol.commit()
+
+
 @app.local_entrypoint()
 def main(
     mode: str = "gate",
@@ -291,6 +464,8 @@ def main(
 
     if mode == "gate":
         result = run_gate_with_teacher.remote(config, num_prompts=num_prompts)
+    elif mode == "token_dump":
+        result = run_token_dump.remote(config, num_prompts=num_prompts)
     elif mode == "train":
         if "opd.yaml" in config:
             result = run_opd.remote(
