@@ -64,6 +64,8 @@ class CreditConfig(BaseModel):
     kl_beta: float = 0.01  # Reference KL penalty for RL arms (0 for pure OPD/OPSD)
     distill_clip: float = 10.0  # Clamp per-token reverse-KL weight for stability
     use_rloo: bool = False  # True -> leave-one-out baseline; False -> GRPO group mean
+    freeze_opsd_teacher: bool = False  # Keep OPSD teacher pinned to frozen base 4B weights
+    center_oracle_advantages: bool = False  # Zero-mean center 1-step oracle_rl advantages
 
 
 class TrainConfig(BaseModel):

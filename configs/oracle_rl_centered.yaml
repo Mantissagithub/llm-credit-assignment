@@ -1,0 +1,15 @@
+extends: base.yaml
+
+credit:
+  arm: oracle_rl
+  group_size: 8
+  gamma: 1.0
+  normalize_advantages: true
+  norm_scope: batch
+  clip_eps: 0.2
+  kl_beta: 0.01
+  use_rloo: false
+  center_oracle_advantages: true
+
+train:
+  run_name: oracle_rl_centered_qwen3_4b

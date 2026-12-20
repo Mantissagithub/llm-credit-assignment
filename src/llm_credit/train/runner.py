@@ -248,6 +248,7 @@ def run_baseline_gate(
         teacher_base_url=teacher_url or student_url,
         teacher_model=cfg.model.teacher_model if teacher_url else cfg.model.student_model,
         enable_thinking=cfg.model.enable_thinking,
+        freeze_teacher=cfg.credit.freeze_opsd_teacher,
     )
 
     gate_probs = generate_dataset(
@@ -409,6 +410,7 @@ def run_gpu_training(
         teacher_base_url=teacher_url or student_url,
         teacher_model=cfg.model.teacher_model if teacher_url else cfg.model.student_model,
         enable_thinking=cfg.model.enable_thinking,
+        freeze_teacher=cfg.credit.freeze_opsd_teacher,
     )
     trainer = PolicyTrainer(cfg.model, cfg.train, device="cuda:0")
 

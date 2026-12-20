@@ -1,0 +1,15 @@
+extends: base.yaml
+
+credit:
+  arm: opsd
+  group_size: 1
+  gamma: 1.0
+  normalize_advantages: false
+  clip_eps: 0.2
+  kl_beta: 0.0
+  distill_clip: 10.0
+  freeze_opsd_teacher: true
+
+train:
+  run_name: opsd_frozen_qwen3_4b
+  lr: 2.5e-5

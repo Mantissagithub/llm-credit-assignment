@@ -151,10 +151,11 @@ def _assign_oracle_rl(
 ) -> None:
     """1-step exact oracle advantage upper bound (never smears late blunders backwards)."""
     all_advs = [t.step_result.oracle_step_advantage for r in rollouts for t in r.turns]
+    batch_mean = float(np.mean(all_advs)) if (config.center_oracle_advantages and all_advs) else 0.0
     batch_std = float(np.std(all_advs)) if len(all_advs) > 1 else 1.0
     for r in rollouts:
         for turn in r.turns:
-            adv = float(turn.step_result.oracle_step_advantage)
+            adv = float(turn.step_result.oracle_step_advantage) - batch_mean
             if config.normalize_advantages and batch_std > eps:
                 adv = adv / (batch_std + eps)
             turn.token_credits = [adv] * turn.num_tokens

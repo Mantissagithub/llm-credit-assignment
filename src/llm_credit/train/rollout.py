@@ -133,6 +133,7 @@ class VLLMOpenAIBackend:
         teacher_base_url: str | None = None,
         teacher_model: str | None = None,
         enable_thinking: bool = False,
+        freeze_teacher: bool = False,
         max_concurrency: int = 32,
         timeout: float = 180.0,
     ) -> None:
@@ -145,6 +146,7 @@ class VLLMOpenAIBackend:
         self.teacher_model = teacher_model or student_model
         self.tokenizer = tokenizer
         self.enable_thinking = enable_thinking
+        self.freeze_teacher = freeze_teacher
         self.max_concurrency = max_concurrency
         self.timeout = timeout
         self._active_lora_name: str | None = None
@@ -176,10 +178,11 @@ class VLLMOpenAIBackend:
         prev = self._active_lora_name
         self._active_lora_name = lora_name
         self.active_student_model = lora_name
-        # For OPSD (teacher shares student server), keep teacher synced to updated policy
-        if self.teacher_base_url == self.student_base_url and self.teacher_model in (
-            self.base_student_model,
-            prev,
+        # For moving-teacher OPSD, keep teacher synced to updated policy unless frozen
+        if (
+            not self.freeze_teacher
+            and self.teacher_base_url == self.student_base_url
+            and self.teacher_model in (self.base_student_model, prev)
         ):
             self.teacher_model = lora_name
         if prev is not None and prev != lora_name:
