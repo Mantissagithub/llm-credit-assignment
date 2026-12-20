@@ -418,18 +418,17 @@ def run_gpu_training(
         adapter_path = trainer.save_lora_adapter(lora_tmp_dir / f"step_{start_step - 1}")
         backend.hot_reload_lora(f"policy_step_{start_step - 1}", adapter_path)
 
-    wandb_run = None
-    if cfg.train.wandb_project:
-        try:
-            import wandb
+    import os
 
-            wandb_run = wandb.init(
-                project=cfg.train.wandb_project,
-                name=cfg.train.run_name,
-                config=cfg.model_dump(),
-            )
-        except (ImportError, RuntimeError, OSError):
-            wandb_run = None
+    wandb_run = None
+    if cfg.train.wandb_project and os.environ.get("WANDB_API_KEY"):
+        import wandb
+
+        wandb_run = wandb.init(
+            project=cfg.train.wandb_project,
+            name=cfg.train.run_name,
+            config=cfg.model_dump(),
+        )
 
     log_path = out_dir / "metrics.jsonl"
     cum_tokens = 0

@@ -87,6 +87,7 @@ def _launch_vllm(
         "4096",
         "--enable-prefix-caching",
         "--return-tokens-as-token-ids",
+        "--disable-log-requests",
         "--gpu-memory-utilization",
         str(gpu_memory_utilization),
         "--max-num-seqs",

@@ -1,0 +1,14 @@
+extends: base.yaml
+
+credit:
+  arm: opsd
+  group_size: 8
+  gamma: 1.0
+  normalize_advantages: false
+  clip_eps: 0.2
+  kl_beta: 0.0
+  distill_clip: 10.0
+
+train:
+  run_name: opsd_k8_qwen3_4b
+  lr: 2.5e-5

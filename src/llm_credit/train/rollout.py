@@ -133,7 +133,7 @@ class VLLMOpenAIBackend:
         teacher_base_url: str | None = None,
         teacher_model: str | None = None,
         enable_thinking: bool = False,
-        max_concurrency: int = 64,
+        max_concurrency: int = 32,
         timeout: float = 180.0,
     ) -> None:
         import httpx
@@ -255,6 +255,30 @@ class VLLMOpenAIBackend:
         resp.raise_for_status()
         return self._parse_completion_choice(resp.json()["choices"][0], prompt_ids)
 
+    async def _apost_with_retry(
+        self,
+        client,
+        sem: asyncio.Semaphore,
+        url: str,
+        payload: dict,
+        max_retries: int = 4,
+    ) -> dict:
+        import httpx
+
+        last_exc: Exception | None = None
+        for attempt in range(max_retries):
+            try:
+                async with sem:
+                    resp = await client.post(url, json=payload)
+                    resp.raise_for_status()
+                    return resp.json()
+            except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+                last_exc = exc
+                if attempt + 1 < max_retries:
+                    await asyncio.sleep(0.5 * (attempt + 1))
+        assert last_exc is not None
+        raise last_exc
+
     async def agenerate_turn(
         self,
         client,
@@ -269,21 +293,21 @@ class VLLMOpenAIBackend:
         prompt_ids = self._encode_messages(messages)
         url = (base_url_override or self.student_base_url).rstrip("/")
         model = model_override or self.active_student_model
-        async with sem:
-            resp = await client.post(
-                f"{url}/v1/completions",
-                json={
-                    "model": model,
-                    "prompt": prompt_ids,
-                    "max_tokens": max_tokens,
-                    "temperature": temperature,
-                    "top_p": top_p,
-                    "logprobs": 1,
-                    "return_token_ids": True,
-                },
-            )
-            resp.raise_for_status()
-            return self._parse_completion_choice(resp.json()["choices"][0], prompt_ids)
+        data = await self._apost_with_retry(
+            client=client,
+            sem=sem,
+            url=f"{url}/v1/completions",
+            payload={
+                "model": model,
+                "prompt": prompt_ids,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "top_p": top_p,
+                "logprobs": 1,
+                "return_token_ids": True,
+            },
+        )
+        return self._parse_completion_choice(data["choices"][0], prompt_ids)
 
     def score_teacher_logprobs(
         self,
@@ -328,25 +352,25 @@ class VLLMOpenAIBackend:
         full_ids = prompt_ids + list(token_ids)
         url = (teacher_url_override or self.teacher_base_url).rstrip("/")
         model = teacher_model_override or self.teacher_model
-        async with sem:
-            resp = await client.post(
-                f"{url}/v1/completions",
-                json={
-                    "model": model,
-                    "prompt": full_ids,
-                    "max_tokens": 0,
-                    "echo": True,
-                    "logprobs": 1,
-                },
+        data = await self._apost_with_retry(
+            client=client,
+            sem=sem,
+            url=f"{url}/v1/completions",
+            payload={
+                "model": model,
+                "prompt": full_ids,
+                "max_tokens": 0,
+                "echo": True,
+                "logprobs": 1,
+            },
+        )
+        all_lps = data["choices"][0]["logprobs"]["token_logprobs"]
+        resp_lps = all_lps[len(prompt_ids) : len(prompt_ids) + len(token_ids)]
+        if len(resp_lps) != len(token_ids) or any(x is None for x in resp_lps):
+            raise ValueError(
+                f"Missing/None teacher logprobs (expected {len(token_ids)}, got {len(resp_lps)})."
             )
-            resp.raise_for_status()
-            all_lps = resp.json()["choices"][0]["logprobs"]["token_logprobs"]
-            resp_lps = all_lps[len(prompt_ids) : len(prompt_ids) + len(token_ids)]
-            if len(resp_lps) != len(token_ids) or any(x is None for x in resp_lps):
-                raise ValueError(
-                    f"Missing/None teacher logprobs (expected {len(token_ids)}, got {len(resp_lps)})."
-                )
-            return [float(x) for x in resp_lps]
+        return [float(x) for x in resp_lps]
 
 
 async def _collect_single_rollout_async(
